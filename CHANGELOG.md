@@ -6,6 +6,9 @@ matching `BuildInfo.Version`).
 
 ## [Unreleased]
 
+### Changed
+- Bump the agent: `/hierarchy?windows=true` dumps every interactive window (keyboard, system bars, notification shade, dialogs), and the bundled CLI gains `--window` and writes UTF-8 to pipes. The MCP tools still read the active window only.
+
 ## [2611.0020] - 2026-11-21
 
 ### Changed
