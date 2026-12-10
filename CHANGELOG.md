@@ -6,6 +6,8 @@ matching `BuildInfo.Version`).
 
 ## [Unreleased]
 
+## [2612.0024] - 2026-12-10
+
 ### Added
 - `window=active|all|app|ime|system|overlay` on `dump_hierarchy`, `find_element`, `tap_element` and `wait_for_element` reads the keyboard, status and navigation bars, notification shade and system dialogs; matches report their `window`, and lean output lists the windows. The default stays the active window.
 
