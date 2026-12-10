@@ -105,6 +105,7 @@ If the device may be asleep or on the lockscreen, call `wake_unlock` once.
 
 - Prefer `find_element` / `tap_element` over `dump_hierarchy` + `click`.
 - `dump_hierarchy` returns lean JSON by default; pass `format=xml` for raw.
+- Keyboard, system bars, notification shade, system dialogs: `window=all` (or `ime` / `system`) on `dump_hierarchy` / `find_element` / `tap_element` / `wait_for_element`.
 - XPath siblings read labeled values: `//node[@text='X']/following-sibling::node[1]`.
 - `screenshot` is for visual checks, not text extraction.
 

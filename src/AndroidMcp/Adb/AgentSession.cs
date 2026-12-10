@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -176,10 +177,10 @@ internal sealed class AgentSession : IDisposable
         {
             return false;
         }
-        // An outdated agent pushed by an older android-mcp (orphaned by a crash, or a second
-        // install still running) would otherwise be reused forever, pinning input to the shell
-        // fallback. Replace only our own jar; an agent another tool launched stays untouched.
-        if (!HasInputEndpoints() && IsOwnAgentJar(client, device))
+        // An agent pushed by another android-mcp build (orphaned by a crash, or a second
+        // install still running) would otherwise be reused forever, missing whatever the
+        // bundled jar added. Replace only our own jar; an agent another tool launched stays untouched.
+        if (!RunsBundledJar() && IsOwnAgentJar(client, device))
         {
             Log.Info($"replacing outdated android-mcp agent on transport {transportId}");
             outdatedButHealthy = true;
@@ -188,15 +189,34 @@ internal sealed class AgentSession : IDisposable
         return MarkReused("healthy");
     }
 
-    // /input/tap without coordinates is a 400 on agents that have it and a 404 on older ones;
-    // it injects nothing either way.
-    private bool HasInputEndpoints()
+    private static readonly Lazy<string?> BundledJarSha256 = new(() =>
     {
         try
         {
+            using FileStream fs = File.OpenRead(AgentLocalPath);
+            return Convert.ToHexString(SHA256.HashData(fs));
+        }
+        catch
+        {
+            return null;
+        }
+    });
+
+    // Agents before jarSha256 in /info lack the field and count as different. An /info that
+    // fails outright, or a missing bundled jar, proves nothing, so the agent is kept.
+    private bool RunsBundledJar()
+    {
+        string? bundled = BundledJarSha256.Value;
+        if (bundled is null)
+        {
+            return true;
+        }
+        try
+        {
             using CancellationTokenSource cts = new(2000);
-            using HttpResponseMessage resp = http.GetAsync("/input/tap", cts.Token).GetAwaiter().GetResult();
-            return resp.StatusCode != System.Net.HttpStatusCode.NotFound;
+            string info = http.GetStringAsync("/info", cts.Token).GetAwaiter().GetResult();
+            string? running = (string?)System.Text.Json.Nodes.JsonNode.Parse(info)?["jarSha256"];
+            return string.Equals(running, bundled, StringComparison.OrdinalIgnoreCase);
         }
         catch
         {

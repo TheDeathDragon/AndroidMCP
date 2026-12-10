@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml;
 using AndroidMcp.Adb;
 using AndroidMcp.Mcp;
 
@@ -23,7 +24,8 @@ internal sealed class FindElementTool : IToolHandler
             InputSchema = Schema.Object(
                 ("serial", Schema.String(Schema.SerialDescription), true),
                 ("selector", SelectorSchema.Build(), true),
-                ("limit", Schema.Integer("max matches to return, default 10"), false))
+                ("limit", Schema.Integer("max matches to return, default 10"), false),
+                WindowArg.Property())
         };
     }
 
@@ -32,9 +34,10 @@ internal sealed class FindElementTool : IToolHandler
         string serial = Args.RequireSerial(arguments);
         Selector sel = SelectorSchema.Parse(arguments["selector"] as JsonObject);
         int limit = Args.OptionalInt(arguments, "limit", 10);
+        string window = WindowArg.Parse(arguments);
         AgentSession session = agents.EnsureStarted(serial);
-        string xml = await session.Http.GetStringAsync("/hierarchy?compressed=false").ConfigureAwait(false);
-        List<UiNode> all = HierarchyMatcher.FindAll(xml, sel);
+        XmlDocument doc = await WindowScope.LoadAsync(session, window, compressed: false).ConfigureAwait(false);
+        List<UiNode> all = HierarchyMatcher.FindAll(doc, sel);
         JsonArray hits = new();
         for (int i = 0; i < all.Count && i < limit; i++)
         {
@@ -51,6 +54,10 @@ internal sealed class FindElementTool : IToolHandler
 
 internal sealed class TapElementTool : IToolHandler
 {
+    internal static string WindowHint(string window) => window == WindowScope.Active
+        ? " in the active window; the keyboard, system bars and dialogs are other windows (window=all)"
+        : string.Empty;
+
     private readonly AgentRegistry agents;
     private readonly DeviceInput input;
     public ToolDescriptor Descriptor { get; }
@@ -67,7 +74,8 @@ internal sealed class TapElementTool : IToolHandler
                 ("serial", Schema.String(Schema.SerialDescription), true),
                 ("selector", SelectorSchema.Build(), true),
                 ("index", Schema.Integer("when multiple match, pick this 0-based index; default 0 with strict=true rejects ambiguity"), false),
-                ("strict", Schema.Boolean("when true (default), error on >1 match unless index is explicit"), false))
+                ("strict", Schema.Boolean("when true (default), error on >1 match unless index is explicit"), false),
+                WindowArg.Property())
         };
     }
 
@@ -78,12 +86,13 @@ internal sealed class TapElementTool : IToolHandler
         bool indexExplicit = arguments["index"] is not null;
         int index = Args.OptionalInt(arguments, "index", 0);
         bool strict = Args.OptionalBool(arguments, "strict", true);
+        string window = WindowArg.Parse(arguments);
         AgentSession session = agents.EnsureStarted(serial);
-        string xml = await session.Http.GetStringAsync("/hierarchy?compressed=false").ConfigureAwait(false);
-        List<UiNode> all = HierarchyMatcher.FindAll(xml, sel);
+        XmlDocument doc = await WindowScope.LoadAsync(session, window, compressed: false).ConfigureAwait(false);
+        List<UiNode> all = HierarchyMatcher.FindAll(doc, sel);
         if (all.Count == 0)
         {
-            return ToolCallResult.Error($"no element matches {sel.DescribeShort()}");
+            return ToolCallResult.Error($"no element matches {sel.DescribeShort()}{WindowHint(window)}");
         }
         if (all.Count > 1 && strict && !indexExplicit)
         {
@@ -122,7 +131,8 @@ internal sealed class WaitForElementTool : IToolHandler
             InputSchema = Schema.Object(
                 ("serial", Schema.String(Schema.SerialDescription), true),
                 ("selector", SelectorSchema.Build(), true),
-                ("timeout_ms", Schema.Integer("max wait in ms, default 5000"), false))
+                ("timeout_ms", Schema.Integer("max wait in ms, default 5000"), false),
+                WindowArg.Property())
         };
     }
 
@@ -131,14 +141,15 @@ internal sealed class WaitForElementTool : IToolHandler
         string serial = Args.RequireSerial(arguments);
         Selector sel = SelectorSchema.Parse(arguments["selector"] as JsonObject);
         int timeoutMs = Math.Max(0, Args.OptionalInt(arguments, "timeout_ms", 5000));
+        string window = WindowArg.Parse(arguments);
         AgentSession session = agents.EnsureStarted(serial);
         DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         int attempts = 0;
         while (true)
         {
             attempts++;
-            string xml = await session.Http.GetStringAsync("/hierarchy?compressed=false").ConfigureAwait(false);
-            UiNode? hit = HierarchyMatcher.FindFirst(xml, sel);
+            XmlDocument doc = await WindowScope.LoadAsync(session, window, compressed: false).ConfigureAwait(false);
+            UiNode? hit = HierarchyMatcher.FindFirst(doc, sel);
             if (hit is not null)
             {
                 return ToolCallResult.Json(new JsonObject
@@ -150,7 +161,7 @@ internal sealed class WaitForElementTool : IToolHandler
             }
             if (DateTime.UtcNow >= deadline)
             {
-                return ToolCallResult.Error($"timeout after {timeoutMs}ms ({attempts} polls); selector {sel.DescribeShort()} not found");
+                return ToolCallResult.Error($"timeout after {timeoutMs}ms ({attempts} polls); selector {sel.DescribeShort()} not found{TapElementTool.WindowHint(window)}");
             }
             await Task.Delay(PollIntervalMs).ConfigureAwait(false);
         }

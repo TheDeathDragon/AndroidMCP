@@ -66,8 +66,9 @@ scripts/                    # install / publish / smoke / extract_changelog
 - **Agent reuse**: `AgentSession.TryReuseCanonicalAgent` first probes
   device `tcp:9500` (`UiAutomation` is a per-device singleton). If a healthy
   agent already runs there, MCP reuses it instead of pushing its own jar,
-  unless it lacks `/input` and runs android-mcp's own jar path (an outdated
-  orphan), which is replaced. Agents other tools launched are never killed.
+  unless it runs android-mcp's own jar path with a `/info` `jarSha256` other
+  than the bundled jar's (an orphan of another build), which is replaced.
+  Agents other tools launched are never killed.
 - **Input**: `Adb/DeviceInput` injects via the agent's `/input/*`. Shell
   `input` is the fallback only when the agent can't start or returns 404;
   any other failure errors (a replay could double a gesture). Swipes use
@@ -80,6 +81,13 @@ scripts/                    # install / publish / smoke / extract_changelog
   accessibility XML. AT-tuned constants live in
   `ScrollTools.ScrollGeometry` (40 px edge inset, 60 % default span,
   150-900 ms stability window) — don't tweak without retesting.
+- **Windows**: `dump_hierarchy`, `find_element`, `tap_element` and
+  `wait_for_element` take `window=active|all|app|ime|system|overlay`
+  (`Adb/WindowScope`). Anything but `active` sends `windows=true`, drops the
+  other window types and errors if the agent ignored the parameter. Matching
+  only considers `<node>` elements; matches carry `window`. After any
+  `compressed` change the next `windows=true` dump costs 350-650 ms on device
+  (`getWindows` refetch), so mixed `compressed` values are slow there.
 - **Lean hierarchy**: `HierarchyMatcher.ToLean` collapses XML into compact
   JSON (~5× smaller). `dump_hierarchy` defaults to `format=lean`; CJK
   emitted raw via `UnsafeRelaxedJsonEscaping`.

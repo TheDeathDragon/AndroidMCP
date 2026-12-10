@@ -71,7 +71,7 @@ internal static class SelectorSchema
 
     public static JsonObject Encode(UiNode node)
     {
-        return new JsonObject
+        JsonObject o = new()
         {
             ["text"] = node.Text,
             ["resourceId"] = node.ResourceId,
@@ -89,6 +89,11 @@ internal static class SelectorSchema
                 ["height"] = node.Height
             }
         };
+        if (node.Window is not null)
+        {
+            o["window"] = node.Window;
+        }
+        return o;
     }
 
     private static string? OptString(JsonObject obj, string name)

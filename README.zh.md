@@ -105,6 +105,7 @@ Linux 下 command 换成 `/home/<你>/.local/share/android-mcp/android-mcp`。
 
 - 优先 `find_element` / `tap_element`，少用 `dump_hierarchy` + `click`。
 - `dump_hierarchy` 默认精简 JSON；要原 XML 传 `format=xml`。
+- 键盘、状态栏、通知栏、系统弹窗：`dump_hierarchy` / `find_element` / `tap_element` / `wait_for_element` 传 `window=all`（或 `ime` / `system`）。
 - XPath sibling 拿标签后值：`//node[@text='X']/following-sibling::node[1]`。
 - `screenshot` 用于肉眼核对，不要拿来抽文字。
 

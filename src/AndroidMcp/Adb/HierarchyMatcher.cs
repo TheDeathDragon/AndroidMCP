@@ -21,43 +21,51 @@ internal static class HierarchyMatcher
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    public static UiNode? FindFirst(string xml, Selector sel)
+    public static XmlDocument Load(string xml)
+    {
+        XmlDocument doc = new();
+        doc.LoadXml(xml);
+        return doc;
+    }
+
+    public static UiNode? FindFirst(string xml, Selector sel) => FindFirst(Load(xml), sel);
+
+    public static UiNode? FindFirst(XmlDocument doc, Selector sel)
     {
         if (sel.IsEmpty)
         {
             return null;
         }
-        XmlDocument doc = new();
-        doc.LoadXml(xml);
         if (!string.IsNullOrEmpty(sel.Xpath))
         {
-            XPathNavigator nav = doc.CreateNavigator()!;
-            XPathNodeIterator it = nav.Select(sel.Xpath);
-            if (it.MoveNext() && it.Current is IHasXmlNode hx)
+            XPathNodeIterator it = doc.CreateNavigator()!.Select(sel.Xpath);
+            while (it.MoveNext())
             {
-                return ToUiNode(hx.GetNode());
+                if (it.Current is IHasXmlNode hx && IsNode(hx.GetNode()))
+                {
+                    return ToUiNode(hx.GetNode());
+                }
             }
             return null;
         }
         return FindMatching(doc.DocumentElement, sel);
     }
 
-    public static List<UiNode> FindAll(string xml, Selector sel)
+    public static List<UiNode> FindAll(string xml, Selector sel) => FindAll(Load(xml), sel);
+
+    public static List<UiNode> FindAll(XmlDocument doc, Selector sel)
     {
         List<UiNode> result = new();
         if (sel.IsEmpty)
         {
             return result;
         }
-        XmlDocument doc = new();
-        doc.LoadXml(xml);
         if (!string.IsNullOrEmpty(sel.Xpath))
         {
-            XPathNavigator nav = doc.CreateNavigator()!;
-            XPathNodeIterator it = nav.Select(sel.Xpath);
+            XPathNodeIterator it = doc.CreateNavigator()!.Select(sel.Xpath);
             while (it.MoveNext())
             {
-                if (it.Current is IHasXmlNode hx)
+                if (it.Current is IHasXmlNode hx && IsNode(hx.GetNode()))
                 {
                     result.Add(ToUiNode(hx.GetNode()));
                 }
@@ -74,7 +82,7 @@ internal static class HierarchyMatcher
         {
             return null;
         }
-        if (el.Attributes is not null && Matches(el, sel))
+        if (IsNode(el) && Matches(el, sel))
         {
             return ToUiNode(el);
         }
@@ -95,7 +103,7 @@ internal static class HierarchyMatcher
         {
             return;
         }
-        if (el.Attributes is not null && Matches(el, sel))
+        if (IsNode(el) && Matches(el, sel))
         {
             sink.Add(ToUiNode(el));
         }
@@ -104,6 +112,10 @@ internal static class HierarchyMatcher
             CollectMatching(child, sel, sink);
         }
     }
+
+    // The <hierarchy> root and <window> wrappers carry attributes too; a selector such as
+    // clickable=false or package=... must not match them.
+    private static bool IsNode(XmlNode el) => el is XmlElement { Name: "node" };
 
     private static bool Matches(XmlNode el, Selector sel)
     {
@@ -170,7 +182,8 @@ internal static class HierarchyMatcher
             Text = el.Attributes?["text"]?.Value ?? string.Empty,
             ResourceId = el.Attributes?["resource-id"]?.Value ?? string.Empty,
             ContentDesc = el.Attributes?["content-desc"]?.Value ?? string.Empty,
-            ClassName = el.Attributes?["class"]?.Value ?? string.Empty
+            ClassName = el.Attributes?["class"]?.Value ?? string.Empty,
+            Window = OwningWindowType(el)
         };
         string bounds = el.Attributes?["bounds"]?.Value ?? string.Empty;
         Match m = BoundsRegex.Match(bounds);
@@ -182,6 +195,18 @@ internal static class HierarchyMatcher
             n.Bottom = int.Parse(m.Groups[4].Value);
         }
         return n;
+    }
+
+    private static string? OwningWindowType(XmlNode el)
+    {
+        for (XmlNode? p = el.ParentNode; p is not null; p = p.ParentNode)
+        {
+            if (p is XmlElement { Name: "window" } win)
+            {
+                return WindowScope.ShortType(win.GetAttribute("type"));
+            }
+        }
+        return null;
     }
 
     private static string JsonStr(string s) => JsonSerializer.Serialize(s, LeanStringOpts);
@@ -199,25 +224,73 @@ internal static class HierarchyMatcher
     //       c=clickable, s=scrollable, f=focused, cb=checkable, ch=checked, p=password, e=0 if disabled.
     // Default behavior drops invisible (zero-area) nodes; interactiveOnly also drops pure layout
     // containers (no text/desc/id/clickable/scrollable/focused).
-    public static string ToLean(string xml, bool interactiveOnly)
+    public static string ToLean(string xml, bool interactiveOnly) => ToLean(Load(xml), interactiveOnly);
+
+    // A multi-window dump adds "windows" (w=index, type, pkg, title, active, b) ahead of the
+    // nodes, and each node carries the "w" of its window.
+    public static string ToLean(XmlDocument doc, bool interactiveOnly)
     {
-        XmlDocument doc = new();
-        doc.LoadXml(xml);
         StringBuilder sb = new(8192);
-        sb.Append("{\"format\":\"lean\",\"nodes\":[");
+        sb.Append("{\"format\":\"lean\"");
+        XmlElement? root = doc.DocumentElement;
+        if (root is not null && root.HasAttribute("windows"))
+        {
+            sb.Append(",\"windows\":[");
+            bool firstWin = true;
+            foreach (XmlNode child in root.ChildNodes)
+            {
+                if (child is not XmlElement { Name: "window" } win)
+                {
+                    continue;
+                }
+                if (!firstWin)
+                {
+                    sb.Append(',');
+                }
+                firstWin = false;
+                sb.Append("{\"w\":").Append(WindowIndex(win))
+                    .Append(",\"type\":").Append(JsonStr(WindowScope.ShortType(win.GetAttribute("type"))))
+                    .Append(",\"pkg\":").Append(JsonStr(win.GetAttribute("package")));
+                string title = win.GetAttribute("title");
+                if (!string.IsNullOrEmpty(title))
+                {
+                    sb.Append(",\"title\":").Append(JsonStr(title));
+                }
+                if (win.GetAttribute("active") == "true")
+                {
+                    sb.Append(",\"active\":1");
+                }
+                Match m = BoundsRegex.Match(win.GetAttribute("bounds"));
+                if (m.Success)
+                {
+                    sb.Append(",\"b\":\"").Append(m.Groups[1].Value).Append(',').Append(m.Groups[2].Value)
+                        .Append(',').Append(m.Groups[3].Value).Append(',').Append(m.Groups[4].Value).Append('"');
+                }
+                sb.Append('}');
+            }
+            sb.Append(']');
+        }
+        sb.Append(",\"nodes\":[");
         bool first = true;
-        EmitLean(doc.DocumentElement, sb, interactiveOnly, ref first);
+        EmitLean(root, sb, interactiveOnly, null, ref first);
         sb.Append("]}");
         return sb.ToString();
     }
 
-    private static void EmitLean(XmlNode? el, StringBuilder sb, bool interactiveOnly, ref bool first)
+    private static int WindowIndex(XmlElement win) =>
+        int.TryParse(win.GetAttribute("index"), out int i) ? i : -1;
+
+    private static void EmitLean(XmlNode? el, StringBuilder sb, bool interactiveOnly, int? win, ref bool first)
     {
         if (el is null)
         {
             return;
         }
-        if (el.Name == "node" && el.Attributes is not null && ShouldEmit(el, interactiveOnly, out string body))
+        if (el is XmlElement { Name: "window" } w)
+        {
+            win = WindowIndex(w);
+        }
+        else if (IsNode(el) && ShouldEmit(el, interactiveOnly, win, out string body))
         {
             if (!first)
             {
@@ -228,11 +301,11 @@ internal static class HierarchyMatcher
         }
         foreach (XmlNode child in el.ChildNodes)
         {
-            EmitLean(child, sb, interactiveOnly, ref first);
+            EmitLean(child, sb, interactiveOnly, win, ref first);
         }
     }
 
-    private static bool ShouldEmit(XmlNode el, bool interactiveOnly, out string body)
+    private static bool ShouldEmit(XmlNode el, bool interactiveOnly, int? win, out string body)
     {
         body = string.Empty;
         string bounds = el.Attributes?["bounds"]?.Value ?? string.Empty;
@@ -280,7 +353,12 @@ internal static class HierarchyMatcher
         }
 
         StringBuilder b = new(96);
-        b.Append("{\"t\":").Append(JsonStr(shortCls));
+        b.Append('{');
+        if (win is not null)
+        {
+            b.Append("\"w\":").Append(win).Append(',');
+        }
+        b.Append("\"t\":").Append(JsonStr(shortCls));
         b.Append(",\"b\":\"").Append(left).Append(',').Append(top).Append(',').Append(right).Append(',').Append(bottom).Append('"');
         if (!string.IsNullOrEmpty(text))
         {

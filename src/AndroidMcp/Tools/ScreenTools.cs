@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net.Http;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
+using System.Xml;
 using AndroidMcp.Adb;
 using AndroidMcp.Mcp;
 
@@ -62,12 +63,13 @@ internal sealed class DumpHierarchyTool : IToolHandler
         Descriptor = new ToolDescriptor
         {
             Name = "dump_hierarchy",
-            Description = "Dump the active window's accessibility tree. Default `format=lean` returns compact JSON (5–12× fewer tokens than XML); pass `format=xml` for the raw agent output. `interactive_only=true` further drops pure layout containers. If you already know what to tap, prefer `find_element` — single-element results are tiny.",
+            Description = "Dump the accessibility tree of the active window, or of every window on screen with `window=all` (keyboard, status/navigation bar, notification shade, system dialogs). Default `format=lean` returns compact JSON (5–12× fewer tokens than XML); pass `format=xml` for the raw agent output. `interactive_only=true` further drops pure layout containers. If you already know what to tap, prefer `find_element` — single-element results are tiny.",
             InputSchema = Schema.Object(
                 ("serial", Schema.String(Schema.SerialDescription), true),
                 ("format", Schema.Enum("output format", "lean", "xml"), false),
                 ("compressed", Schema.Boolean("agent-side filter for decoration nodes; default true"), false),
-                ("interactive_only", Schema.Boolean("lean only — drop nodes with no text / contentDesc / resource-id / clickable / scrollable / focused; default false"), false))
+                ("interactive_only", Schema.Boolean("lean only — drop nodes with no text / contentDesc / resource-id / clickable / scrollable / focused; default false"), false),
+                WindowArg.Property())
         };
     }
 
@@ -77,18 +79,14 @@ internal sealed class DumpHierarchyTool : IToolHandler
         string format = Args.OptionalString(arguments, "format") ?? "lean";
         bool compressed = Args.OptionalBool(arguments, "compressed", true);
         bool interactiveOnly = Args.OptionalBool(arguments, "interactive_only", false);
-        AgentSession session = agents.EnsureStarted(serial);
-        string url = compressed ? "/hierarchy" : "/hierarchy?compressed=false";
-        string xml = await session.Http.GetStringAsync(url).ConfigureAwait(false);
-        if (format == "xml")
-        {
-            return ToolCallResult.Text(xml);
-        }
-        if (format != "lean")
+        string window = WindowArg.Parse(arguments);
+        if (format != "lean" && format != "xml")
         {
             return ToolCallResult.Error($"unknown format '{format}'; expected 'lean' or 'xml'");
         }
-        return ToolCallResult.Text(HierarchyMatcher.ToLean(xml, interactiveOnly));
+        AgentSession session = agents.EnsureStarted(serial);
+        XmlDocument doc = await WindowScope.LoadAsync(session, window, compressed).ConfigureAwait(false);
+        return ToolCallResult.Text(format == "xml" ? doc.OuterXml : HierarchyMatcher.ToLean(doc, interactiveOnly));
     }
 }
 
