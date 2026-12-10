@@ -114,7 +114,7 @@ internal static class ServerInstructions
 
         5. Selector trap in dense lists (Settings rows, RecyclerView items): the text usually lives on an inner TextView while clickable=true is on the parent container. **Do not combine `text=...` with `clickable=true`** in one selector. Match by text only — `tap_element` taps the centroid, which lands inside the clickable parent.
 
-        6. Only the active window is read by default. The keyboard, status/navigation bar, notification shade and system dialogs are other windows: pass `window=all` (or `ime`, `system`, `app`, `overlay`) to `dump_hierarchy`, `find_element`, `tap_element` or `wait_for_element`. A node in a lower window can be covered by an upper one.
+        6. Only the active window (normally the app in front) is read by default. The keyboard, status/navigation bar, notification shade and system dialogs are other windows: pass `window=all` (or `ime`, `system`, `app`, `overlay`) to `dump_hierarchy`, `find_element`, `tap_element` or `wait_for_element`. A node in a lower window can be covered by an upper one.
 
         7. Coordinates and bounds are in pixels; origin top-left. Use `screen_size` once if you need to compute absolute regions, then `swipe_direction` / `scroll_to_edge` handle directional gestures without you doing the math.
         """;

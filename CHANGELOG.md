@@ -10,8 +10,8 @@ matching `BuildInfo.Version`).
 - `window=active|all|app|ime|system|overlay` on `dump_hierarchy`, `find_element`, `tap_element` and `wait_for_element` reads the keyboard, status and navigation bars, notification shade and system dialogs; matches report their `window`, and lean output lists the windows. The default stays the active window.
 
 ### Changed
-- Bump the agent: `/hierarchy?windows=true` dumps every interactive window (keyboard, system bars, notification shade, dialogs), and the bundled CLI gains `--window` and writes UTF-8 to pipes.
-- An android-mcp agent left running by another build is replaced when its `/info` `jarSha256` differs from the bundled jar; the old check (no `/input`) reused builds that lacked newer features.
+- Bump the agent to 2612.0033: `/hierarchy?windows=true` dumps every interactive window (keyboard, system bars, notification shade, dialogs); `compressed` is applied while walking instead of by re-setting the UiAutomation service, which emptied its node cache, so `dump_hierarchy` (compressed) after `find_element` (uncompressed) no longer pays a cold walk (37 ms instead of 122 ms for the active window, 41 ms instead of 202 ms for all windows); the bundled CLI gains `--window` and writes UTF-8 to pipes.
+- An android-mcp agent left running by an older build is replaced when its `/info` `features` lack one this build needs; the old check (no `/input`) reused builds without `hierarchy-windows`.
 
 ### Fixed
 - Selectors only match `<node>` elements; `clickable=false` alone used to match the `<hierarchy>` root.

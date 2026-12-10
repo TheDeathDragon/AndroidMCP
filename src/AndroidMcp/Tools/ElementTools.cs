@@ -145,11 +145,21 @@ internal sealed class WaitForElementTool : IToolHandler
         AgentSession session = agents.EnsureStarted(serial);
         DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         int attempts = 0;
+        string? windowListMissing = null;
         while (true)
         {
             attempts++;
-            XmlDocument doc = await WindowScope.LoadAsync(session, window, compressed: false).ConfigureAwait(false);
-            UiNode? hit = HierarchyMatcher.FindFirst(doc, sel);
+            UiNode? hit = null;
+            try
+            {
+                XmlDocument doc = await WindowScope.LoadAsync(session, window, compressed: false).ConfigureAwait(false);
+                hit = HierarchyMatcher.FindFirst(doc, sel);
+                windowListMissing = null;
+            }
+            catch (WindowListUnavailableException ex)
+            {
+                windowListMissing = ex.Message;
+            }
             if (hit is not null)
             {
                 return ToolCallResult.Json(new JsonObject
@@ -161,7 +171,9 @@ internal sealed class WaitForElementTool : IToolHandler
             }
             if (DateTime.UtcNow >= deadline)
             {
-                return ToolCallResult.Error($"timeout after {timeoutMs}ms ({attempts} polls); selector {sel.DescribeShort()} not found{TapElementTool.WindowHint(window)}");
+                return ToolCallResult.Error(windowListMissing is not null
+                    ? $"timeout after {timeoutMs}ms ({attempts} polls): {windowListMissing}"
+                    : $"timeout after {timeoutMs}ms ({attempts} polls); selector {sel.DescribeShort()} not found{TapElementTool.WindowHint(window)}");
             }
             await Task.Delay(PollIntervalMs).ConfigureAwait(false);
         }

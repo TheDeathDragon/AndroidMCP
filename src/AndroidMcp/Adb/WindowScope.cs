@@ -65,7 +65,7 @@ internal static class WindowScope
             string type = ShortType(win.GetAttribute("type"));
             if (type == FallbackType)
             {
-                throw new InvalidOperationException(
+                throw new WindowListUnavailableException(
                     $"this device does not report its window list, so window={scope} cannot pick windows by type; use window=all or window=active (both read the active window here)");
             }
             if (type != scope)
@@ -79,4 +79,11 @@ internal static class WindowScope
         }
         root.SetAttribute("windows", root.SelectNodes("window")!.Count.ToString(CultureInfo.InvariantCulture));
     }
+}
+
+// The agent falls back to the active window alone when getWindows() comes back empty,
+// which some ROMs always do and others do for a moment while windows change.
+internal sealed class WindowListUnavailableException : InvalidOperationException
+{
+    public WindowListUnavailableException(string message) : base(message) { }
 }

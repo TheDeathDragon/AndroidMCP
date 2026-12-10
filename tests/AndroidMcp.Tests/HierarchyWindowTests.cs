@@ -85,7 +85,15 @@ public class HierarchyWindowTests
             "<node index=\"0\" text=\"Search\" class=\"android.widget.EditText\" clickable=\"true\" bounds=\"[20,100][700,180]\"/>" +
             "</window></hierarchy>";
         Assert.NotNull(HierarchyMatcher.FindFirst(Filtered(fallback, "all"), new Selector { Text = "Search" }));
-        Assert.Throws<InvalidOperationException>(() => Filtered(fallback, "ime"));
+        Assert.Throws<WindowListUnavailableException>(() => Filtered(fallback, "ime"));
+    }
+
+    [Fact]
+    public void FeaturesAreReadFromInfo()
+    {
+        Assert.Equal(new[] { "swipe-easing", "hierarchy-windows" },
+            AgentSession.FeaturesOf("{\"features\":[\"swipe-easing\",7,\"hierarchy-windows\"]}"));
+        Assert.Empty(AgentSession.FeaturesOf("{\"brand\":\"x\"}"));
     }
 
     [Fact]

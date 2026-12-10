@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
-using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -56,8 +55,7 @@ internal sealed class AgentSession : IDisposable
         {
             using CancellationTokenSource cts = new(2000);
             string info = http.GetStringAsync("/info", cts.Token).GetAwaiter().GetResult();
-            bool yes = System.Text.Json.Nodes.JsonNode.Parse(info)?["features"] is System.Text.Json.Nodes.JsonArray features
-                && features.Any(f => f?.GetValueKind() == System.Text.Json.JsonValueKind.String && (string?)f == "swipe-easing");
+            bool yes = FeaturesOf(info).Contains("swipe-easing");
             Volatile.Write(ref linearSwipe, yes ? 1 : 0);
             return yes;
         }
@@ -177,10 +175,10 @@ internal sealed class AgentSession : IDisposable
         {
             return false;
         }
-        // An agent pushed by another android-mcp build (orphaned by a crash, or a second
-        // install still running) would otherwise be reused forever, missing whatever the
-        // bundled jar added. Replace only our own jar; an agent another tool launched stays untouched.
-        if (!RunsBundledJar() && IsOwnAgentJar(client, device))
+        // An agent pushed by an older android-mcp (orphaned by a crash, or a second install
+        // still running) would otherwise be reused forever, missing what this build needs.
+        // Replace only our own jar; an agent another tool launched stays untouched.
+        if (!HasRequiredFeatures() && IsOwnAgentJar(client, device))
         {
             Log.Info($"replacing outdated android-mcp agent on transport {transportId}");
             outdatedButHealthy = true;
@@ -189,39 +187,37 @@ internal sealed class AgentSession : IDisposable
         return MarkReused("healthy");
     }
 
-    private static readonly Lazy<string?> BundledJarSha256 = new(() =>
-    {
-        try
-        {
-            using FileStream fs = File.OpenRead(AgentLocalPath);
-            return Convert.ToHexString(SHA256.HashData(fs));
-        }
-        catch
-        {
-            return null;
-        }
-    });
+    // /info features this build relies on. A hash comparison would also replace a NEWER
+    // build's agent with this older jar (two installs on one machine), and the newer
+    // build would then keep reusing it, healthy but missing what it needs.
+    private static readonly string[] RequiredFeatures = { "swipe-easing", "hierarchy-windows" };
 
-    // Agents before jarSha256 in /info lack the field and count as different. An /info that
-    // fails outright, or a missing bundled jar, proves nothing, so the agent is kept.
-    private bool RunsBundledJar()
+    // An /info that fails outright proves nothing, so the agent is kept.
+    private bool HasRequiredFeatures()
     {
-        string? bundled = BundledJarSha256.Value;
-        if (bundled is null)
-        {
-            return true;
-        }
         try
         {
             using CancellationTokenSource cts = new(2000);
             string info = http.GetStringAsync("/info", cts.Token).GetAwaiter().GetResult();
-            string? running = (string?)System.Text.Json.Nodes.JsonNode.Parse(info)?["jarSha256"];
-            return string.Equals(running, bundled, StringComparison.OrdinalIgnoreCase);
+            string[] features = FeaturesOf(info);
+            return RequiredFeatures.All(features.Contains);
         }
         catch
         {
             return true;
         }
+    }
+
+    internal static string[] FeaturesOf(string infoJson)
+    {
+        if (System.Text.Json.Nodes.JsonNode.Parse(infoJson)?["features"] is not System.Text.Json.Nodes.JsonArray features)
+        {
+            return Array.Empty<string>();
+        }
+        return features
+            .Where(f => f?.GetValueKind() == System.Text.Json.JsonValueKind.String)
+            .Select(f => (string)f!)
+            .ToArray();
     }
 
     private static bool IsOwnAgentJar(AdbClient client, DeviceData device)
